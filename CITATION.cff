@@ -1,6 +1,9 @@
 cff-version: 1.2.0
 title: "Quality-Aware Multimodal Fusion Diagnostic"
 message: "If you use this code, please cite the associated paper."
+type: software
+repository-code: "https://github.com/jadenmoon27/quality-aware-fusion-diagnostic"
+license: MIT
 authors:
   - family-names: Moon
     given-names: Jaden
@@ -19,3 +22,11 @@ preferred-citation:
     - family-names: Campbell
       given-names: Andrew
   year: 2026
+  collection-title: "Interspeech 2026"
+  conference:
+    name: "Interspeech 2026"
+  start: 3842
+  end: 3846
+  doi: "10.21437/Interspeech.2026-2989"
+  issn: "2958-1796"
+  url: "https://www.isca-archive.org/interspeech_2026/moon26b_interspeech.html"

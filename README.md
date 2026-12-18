@@ -1,125 +1,81 @@
 # Quality-Aware Multimodal Fusion Diagnostic
 
-This repository contains a cleaned, public-facing reproduction pipeline for the paper:
+**Does a fusion model use quality scores to decide which modality to trust?** This diagnostic freezes the trained model and shuffles quality scores across held-out examples. The evidence and the set of available modalities stay fixed.
 
-**When Does Quality-Aware Multimodal Fusion Matter? A Leakage-Safe Diagnostic for Decision-Level Dependence**
+[**When Does Quality-Aware Multimodal Fusion Matter? A Leakage-Safe Diagnostic for Decision-Level Dependence**](https://www.isca-archive.org/interspeech_2026/moon26b_interspeech.html)
 
-The code implements a diagnostic for whether a trained multimodal fusion rule actually depends on instance-aligned quality/reliability values at inference time. The key intervention is:
+Jaden Moon, Arvind Pillai, Andrew Campbell · **INTERSPEECH 2026** · pp. 3842–3846
 
-1. freeze unimodal experts and the fusion rule,
-2. keep evidence `E` and availability masks `M` fixed,
-3. compare matched quality values (`Clean-Q`) against test-time, present-only permutations (`Broken-Q`).
+[Paper PDF](https://www.isca-archive.org/interspeech_2026/moon26b_interspeech.pdf) · [DOI](https://doi.org/10.21437/Interspeech.2026-2989) · [Installation](#installation) · [Smoke test](#smoke-test) · [Data contract](docs/data_contract.md) · [Citation](#citation)
 
-If quality is decision-relevant, Clean-Q should outperform Broken-Q. If predictions are invariant, the trained fusion rule is not relying on quality-instance alignment.
-
-## Repository status
-
-This repository provides a cleaned implementation of the diagnostic pipeline and is organized for reproducible public use. It does **not** include restricted datasets, raw StressID/CMU-MOSEI files, extracted embeddings, subject split files, or paper result artifacts. Those should stay out of Git and be stored externally.
-
-The main reproducibility boundary is prepared UNION, split, quality, and unimodal-prediction artifacts. The public StressID code does not claim to reproduce raw audio/video/physiology feature extraction from the restricted source data.
-
-A synthetic smoke test is included and has been run successfully.
-
-```bash
-bash scripts/smoke_test.sh .smoke_out
-```
-
-## What is included
-
-```text
-src/qfd/_shared/          Strict data/Q contracts for StressID and CMU-MOSEI
-src/qfd/stressid/         StressID unimodal, Broken-Q, late-fusion, MoE, controls
-src/qfd/mosei/            CMU-MOSEI boundary-case builders and diagnostics
-src/qfd/diagnostics/      Failure-mode alignment / Q-error diagnostics
-scripts/                  Smoke test and reproduction shell entry points
-tests/                    Synthetic toy contract generator for smoke testing
-docs/                     Data contract, pipeline notes, code audit
-```
-
-## What you must provide for real reproduction
-
-### StressID contract
-
-The StressID pipeline starts from a prepared UNION `.npz` file. This is the correct public boundary because the raw preprocessing used Colab/HPC-specific extraction and because the dataset itself is externally governed.
-
-Expected UNION keys:
-
-```text
-ids                shape (N,)
-y or y2             shape (N,), binary labels
-E_a, E_v, E_p       shape (N, d_m), audio/video/physio embeddings
-M_a, M_v, M_p       shape (N,), binary availability masks
-```
-
-Expected split layout:
-
-```text
-splits/
-  seed_11/
-    train_ids_fold0.npy
-    test_ids_fold0.npy
-    ...
-  seed_22/
-  seed_33/
-  seed_44/
-  seed_55/
-```
-
-Expected fold-safe Q layout:
-
-```text
-quality/
-  seed_11/
-    fold_0.npz                       # or union_quality_Q_*_seed11_fold0.npz
-    fold_1.npz
-    ...
-```
-
-Each Q file must contain UNION-aligned `Qa`, `Qv`, `Qp` arrays, either shape `(N,)` or `(N, d)`. Missing rows must be exactly zero where the corresponding `M_m == 0`.
-
-Expected unimodal prediction layout:
-
-```text
-unimodal_preds/
-  lr/
-    seed_11/
-      fold_0.npz
-      fold_1.npz
-      ...
-```
-
-Each prediction file must contain UNION-aligned `ids`, `y`, `train_mask`, `test_mask`, and `p_a/p_v/p_p`. Posterior arrays are finite where the modality is present and `NaN` where the modality is missing.
-
-### CMU-MOSEI contract
-
-The MOSEI scripts can build the UNION and Q files from CMU Multimodal SDK artifacts, but raw data are not included. The MOSEI package mirrors the StressID contract using modalities `[language, audio, visual]` and keys `E_l/E_a/E_v`, `M_l/M_a/M_v`, `Ql/Qa/Qv`.
+**Shuffling the original quality scores barely changed balanced accuracy** on StressID or CMU-MOSEI. In a StressID positive control, shuffling scores designed to identify the correct expert reduced balanced accuracy by 34.6 percentage points.
 
 ## Installation
+
+Use Python 3.10 or newer and Bash. Installation selects `scikit-learn>=1.3,<1.10` because the logistic regression experts use the `penalty` argument.
 
 ```bash
 git clone https://github.com/jadenmoon27/quality-aware-fusion-diagnostic.git
 cd quality-aware-fusion-diagnostic
 python -m venv .venv
 source .venv/bin/activate
-pip install -e .
-pip install -r requirements.txt
+python -m pip install -e .
 ```
-
-For MOSEI raw-building scripts, install the CMU Multimodal SDK separately. The smoke test does not require MOSEI.
 
 ## Smoke test
 
-Exact command:
+Run this from the repository root. No dataset download is required. **The script deletes and recreates its output directory on every run.** Keep `.smoke_out` for disposable test files.
 
 ```bash
 bash scripts/smoke_test.sh .smoke_out
 ```
 
-The smoke test creates a synthetic UNION table, splits, and fold-safe Q; trains LR unimodal experts; precomputes Broken-Q; verifies Broken-Q; and runs late-fusion identifiability. It is not intended to reproduce paper numbers.
+A successful run ends with `Smoke test completed: .smoke_out`. Open `.smoke_out/reports/latefusion_lr/latefusion_identifiability_LR-toy.csv` and compare `BA_cleanq`, `BA_broken_mean` and `delta_perm`.
 
-## Minimal StressID reproduction pipeline
+The test creates 72 synthetic examples, trains logistic regression experts, verifies three permutations and runs late fusion on one fold. It checks the pipeline mechanics. The published results require the study data.
 
-Set paths:
+## How to read the diagnostic
+
+1. **Clean-Q** pairs each held-out example with its own quality scores.
+2. **Broken-Q** shuffles each modality’s scores only among test examples where that modality is present. Training rows, expert predictions and availability masks stay fixed.
+3. **The permutation gap** is Clean-Q balanced accuracy minus mean Broken-Q balanced accuracy on fully observed test examples. A positive gap indicates that matching scores to examples helped the frozen model.
+
+The paper reports these gaps as differences in balanced accuracy, measured on a 0–1 scale.
+
+| Dataset | Quality signal and model | Mean gap |
+| --- | --- | ---: |
+| StressID | Original scores, logistic regression experts | −0.002 |
+| StressID | Original scores, gradient boosting experts | −0.011 |
+| StressID | Original scores, mixture of experts | −0.003 |
+| CMU-MOSEI | Original scores, nearly all modalities present | +0.004 |
+| StressID | Positive control with scores aligned to corruption | +0.071 |
+| StressID | Positive control with scores aligned to expert correctness | +0.346 |
+
+See [Tables 4–5 and Section 6.2](https://www.isca-archive.org/interspeech_2026/moon26b_interspeech.pdf#page=4) for variability and permutation tests. A near-zero gap describes aggregate performance for the tested model and scores. Individual predictions can still change.
+
+## Data for the paper experiments
+
+The repository excludes raw data, embeddings, study splits and paper outputs. The [data contract](docs/data_contract.md) defines the files and the [pipeline guide](docs/pipeline.md) describes the stages for both datasets.
+
+### StressID
+
+Start with prepared embeddings, subject-disjoint splits and quality scores scaled using each fold’s training data. Raw audio, video and physiology feature extraction is outside this release. The pipeline generates unimodal predictions from these inputs.
+
+| Input | Contents |
+| --- | --- |
+| UNION `.npz` | One row per example, ordered by `ids`. Binary labels in `y` or `y2`, embeddings in `E_a`, `E_v`, `E_p` of shape `(N, d_m)`, and binary masks in `M_a`, `M_v`, `M_p` of shape `(N,)`. |
+| `splits/seed_11/train_ids_fold0.npy` and `test_ids_fold0.npy` | Disjoint train and test IDs covering the UNION table. Repeat for each seed and fold. |
+| `quality/seed_11/fold_0.npz` | UNION-aligned `Qa`, `Qv`, `Qp` arrays of shape `(N,)` or `(N, d)`, plus `ids` or `union_ids_hash`. Scores must be finite where present and exactly zero where missing. The loader also accepts `union_quality_Q_*_seed11_fold0.npz` in the seed directory. |
+
+To reuse existing predictions, provide files such as `unimodal_preds/lr/seed_11/fold_0.npz`. Each file needs UNION-aligned `ids`, `y`, `train_mask`, `test_mask`, `p_a`, `p_v` and `p_p`. Use finite probabilities for present modalities and `NaN` for missing ones.
+
+### CMU-MOSEI
+
+Install the CMU Multimodal SDK separately to build inputs from its artifacts. The [CMU-MOSEI modules](src/qfd/mosei/) use language, audio and video, with embeddings `E_l/E_a/E_v`, masks `M_l/M_a/M_v` and scores `Ql/Qa/Qv`. Follow the [CMU-MOSEI steps](docs/pipeline.md#cmu-mosei) to prepare video-disjoint splits and run the diagnostic.
+
+## StressID pipeline
+
+Replace the first three paths with your prepared inputs. Use a fresh output directory to avoid overwriting predictions.
 
 ```bash
 export UNION=path/to/new_fusion_table_union_y2_avp_v1_noQ.npz
@@ -128,13 +84,15 @@ export QUALITY=path/to/quality
 export OUT=outputs/stressid
 ```
 
-Exact pipeline command:
+The [wrapper](scripts/run_stressid_pipeline.sh) trains logistic regression experts, generates permutations, computes expert competitiveness and evaluates late fusion and a mixture of experts across five seeds and five folds.
 
 ```bash
-UNION="$UNION" SPLITS="$SPLITS" QUALITY="$QUALITY" OUT="$OUT" bash scripts/run_stressid_pipeline.sh
+bash scripts/run_stressid_pipeline.sh
 ```
 
-Train unimodal experts and dump UNION-aligned probabilities:
+Reports appear under `$OUT/reports/`. To run individual stages or reuse existing files, use the commands below. The alignment check is an additional audit for seed 11, fold 0.
+
+### Train experts and save their probabilities
 
 ```bash
 python -m qfd.stressid.dump_unimodal_preds \
@@ -147,7 +105,7 @@ python -m qfd.stressid.dump_unimodal_preds \
   --overwrite --write_summary_json
 ```
 
-Precompute leakage-safe Broken-Q banks:
+### Generate 200 Broken-Q permutations per fold
 
 ```bash
 python -m qfd.stressid.precompute_brokenq \
@@ -161,7 +119,7 @@ python -m qfd.stressid.precompute_brokenq \
   --require_full_coverage
 ```
 
-Audit Broken-Q alignment:
+### Check the first permutation bank for alignment errors
 
 ```bash
 python -m qfd.stressid.verify_brokenq_artifacts \
@@ -173,7 +131,7 @@ python -m qfd.stressid.verify_brokenq_artifacts \
   --require_full_coverage
 ```
 
-Run late-fusion identifiability:
+### Evaluate quality-weighted late fusion
 
 ```bash
 python -m qfd.stressid.late_fusion_identifiability \
@@ -191,7 +149,7 @@ python -m qfd.stressid.late_fusion_identifiability \
   --write_tex
 ```
 
-Run MoE identifiability:
+### Evaluate the mixture of experts
 
 ```bash
 python -m qfd.stressid.moe_identifiability \
@@ -212,7 +170,7 @@ python -m qfd.stressid.moe_identifiability \
 
 ## Positive controls
 
-The repository includes positive-control scripts for synthetic or correctness-aligned quality signals. These are diagnostic upper bounds, not deployable inference procedures:
+The [StressID modules](src/qfd/stressid/) include synthetic corruption and training-only loss prediction experiments. Use the controls to test the diagnostic’s sensitivity. Oracle comparisons use labels and serve only as upper bounds.
 
 ```bash
 python -m qfd.stressid.precompute_qsyn_decisional_corruption --help
@@ -221,33 +179,32 @@ python -m qfd.stressid.precompute_qcal_loss_predictor --help
 python -m qfd.stressid.sufficiency_qcal_loss_router --help
 ```
 
-## Git hygiene
+## Development
 
-Do not commit:
+The [shared loaders](src/qfd/_shared/) enforce alignment and missingness rules. Additional [diagnostics](src/qfd/diagnostics/) explore links between quality and errors. Run the [unit tests](tests/) from the repository root.
 
-```text
-*.npz
-*.npy
-outputs/
-paper_output/
-quality/
-splits/
-data/
+```bash
+python -m unittest discover -s tests
 ```
 
-These are ignored in `.gitignore`.
+Keep datasets, splits, quality scores, predictions and generated reports out of Git. The [ignore rules](.gitignore) cover `*.npz`, `*.npy`, `data/`, `splits/`, `quality/`, `outputs/` and `paper_output/`.
 
 ## Citation
 
-If you use this repository, cite the repository metadata in `CITATION.cff` and the associated paper:
+Use the [ISCA proceedings entry](https://www.isca-archive.org/interspeech_2026/moon26b_interspeech.html) or [CITATION.cff](CITATION.cff) to cite the paper.
 
-```text
-When Does Quality-Aware Multimodal Fusion Matter? A Leakage-Safe Diagnostic for Decision-Level Dependence
-INTERSPEECH 2026 diagnostic paper
+```bibtex
+@inproceedings{moon26b_interspeech,
+  author    = {Jaden Moon and Arvind Pillai and Andrew Campbell},
+  title     = {{When Does Quality-Aware Multimodal Fusion Matter? A Leakage-Safe Diagnostic for Decision-Level Dependence}},
+  booktitle = {Interspeech 2026},
+  year      = {2026},
+  pages     = {3842--3846},
+  doi       = {10.21437/Interspeech.2026-2989},
+  issn      = {2958-1796}
+}
 ```
 
 ## License
 
-The source code and documentation in this repository are licensed under the [MIT License](LICENSE).
-
-This license does not apply to external datasets, pretrained models, embeddings, SDKs, or other third-party artifacts. Those resources remain subject to their respective licenses and terms of use.
+The [MIT License](LICENSE) covers this source code and documentation. External datasets, pretrained models, embeddings, SDKs and other third-party materials retain their own licenses and terms.
